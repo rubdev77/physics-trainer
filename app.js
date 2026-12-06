@@ -1,6 +1,7 @@
 import {spring, step, settle, stillMoving, reducedMotion} from './spring.js';
 import {attachWorkspace, drawingSurface, workspacePreferences} from './workspace.js';
 import {icon} from './icons.js';
+import {createProgressCode, readProgressCode, mergeProgress} from './progress.js';
 
 const content = document.querySelector('#content');
 const dialog = document.querySelector('#zoom');
@@ -41,11 +42,16 @@ function clock(ms) {
   const s = Math.max(0, Math.floor(ms / 1000));
   return [Math.floor(s / 60), s % 60].map(v => String(v).padStart(2, '0')).join(':');
 }
-function save() {
-  try { localStorage.setItem(storageKey, JSON.stringify(state)); }
-  catch { storageFailed = true; }
+function save(nextState = state) {
+  try {
+    localStorage.setItem(storageKey, JSON.stringify(nextState));
+    storageFailed = false;
+  } catch {
+    storageFailed = true;
+  }
   const warning = el('#storage-warning');
   if (warning) warning.hidden = !storageFailed;
+  return !storageFailed;
 }
 function shuffle(items) {
   const result = [...items];
@@ -76,9 +82,11 @@ function restartTick() {
 }
 function record(session, id, optionId) {
   const question = questions.get(id);
+  const at = now();
+  const entropy = crypto.getRandomValues(new Uint32Array(1))[0];
   state.attempts.push({
-    questionId:id, optionId, correct:question.reviewNote ? null : isCorrect(question,optionId),
-    ms:session.times[id] || 0, mode:session.mode, at:now()
+    id:`${at.toString(36)}.${entropy.toString(36)}`, questionId:id, optionId,
+    correct:question.reviewNote ? null : isCorrect(question,optionId), ms:session.times[id] || 0, mode:session.mode, at
   });
 }
 function finish(session, expired = false) {
@@ -452,6 +460,99 @@ function renderResults(session) {
       return `<button class="plain" data-result="${index}">${questionBookName(q)} · № ${q.number} · ${status}${state.marks[id]?' · Նշված':''}</button>`;
     }).join('')}</div></section>`;
 }
+function progressPanel() {
+  return `<section class="card progress-panel" aria-labelledby="progress-title">
+    <h2 id="progress-title">Առաջընթացի կոդ</h2>
+    <p class="muted">Փոխանցեք փորձերի պատմությունը, նշված առաջադրանքներն ու մարզումների ընթացքը։ Կոդերը միացնելուց հետո ստեղծեք նոր կոդ մյուս սարքերի համար։</p>
+    <div class="progress-fields">
+      <div class="progress-field">
+        <label for="progress-code">Ձեր կոդը</label>
+        <textarea id="progress-code" rows="2" dir="ltr" readonly spellcheck="false"></textarea>
+        <div class="row">
+          <button type="button" id="progress-generate" class="plain">Ստեղծել կոդ</button>
+          <button type="button" id="progress-copy" class="plain" disabled>Պատճենել</button>
+        </div>
+      </div>
+      <form class="progress-field" id="progress-form">
+        <label for="progress-input">Կոդեր այլ սարքերից</label>
+        <textarea id="progress-input" rows="2" dir="ltr" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="FIZIKA3.…" required></textarea>
+        <button type="submit" id="progress-merge" class="primary">Միացնել առաջընթացը</button>
+      </form>
+    </div>
+    <p id="progress-status" class="progress-status" role="status" aria-live="polite"></p>
+  </section>`;
+}
+
+function progressSnapshot() {
+  const legacy = state.sessions.practice;
+  const chapter = questions.get(legacy?.ids[0])?.topicId;
+  if (!chapter || !legacy.ids.every(id=>questions.get(id)?.topicId === chapter)) return state;
+  return mergeProgress(state,[{attempts:[],marks:{},practiceByTopic:{[chapter]:legacy},lastPractice:chapter}]);
+}
+
+function connectProgressPanel() {
+  const form = el('#progress-form');
+  const input = el('#progress-input');
+  const output = el('#progress-code');
+  const generate = el('#progress-generate');
+  const copy = el('#progress-copy');
+  const merge = el('#progress-merge');
+  const status = el('#progress-status');
+
+  generate.addEventListener('click',async ()=>{
+    generate.disabled = merge.disabled = copy.disabled = true;
+    status.textContent = '';
+    try {
+      output.value = await createProgressCode(progressSnapshot(),questions);
+      status.textContent = 'Կոդը պատրաստ է։';
+    } catch {
+      output.value = '';
+      status.textContent = 'Չհաջողվեց ստեղծել կոդը։';
+    } finally {
+      generate.disabled = merge.disabled = false;
+      copy.disabled = !output.value;
+    }
+  });
+
+  copy.addEventListener('click',async ()=>{
+    try {
+      await navigator.clipboard.writeText(output.value);
+      status.textContent = 'Կոդը պատճենվեց։';
+    } catch {
+      output.focus();
+      output.select();
+      status.textContent = 'Կոդն ընտրված է։ Պատճենեք այն ձեռքով։';
+    }
+  });
+
+  form.addEventListener('submit',async event=>{
+    event.preventDefault();
+    generate.disabled = merge.disabled = true;
+    status.textContent = '';
+    try {
+      const codes = input.value.match(/\S+/g);
+      if (!codes) throw new Error('No progress codes');
+      const imports = [];
+      for (const code of new Set(codes)) imports.push(await readProgressCode(code,questions));
+      if (!form.isConnected) return;
+      const combined = mergeProgress(progressSnapshot(),imports);
+      if (!save(combined)) {
+        status.textContent = 'Չհաջողվեց պահպանել միացված առաջընթացը։';
+        return;
+      }
+      state = combined;
+      practiceKey = state.practiceByTopic[state.lastPractice] ? state.lastPractice : null;
+      render();
+      el('#progress-merge').focus({preventScroll:true});
+      el('#progress-status').textContent = 'Առաջընթացը միացվեց։ Կարող եք ստեղծել նոր կոդ։';
+    } catch {
+      status.textContent = 'Կոդը սխալ է կամ չի աջակցվում։ Ստուգեք, որ ամբողջությամբ պատճենել եք այն։';
+    } finally {
+      generate.disabled = merge.disabled = false;
+    }
+  });
+}
+
 function renderStats() {
   const first = new Map();
   for (const attempt of state.attempts) if (!first.has(attempt.questionId)) first.set(attempt.questionId,attempt);
@@ -477,7 +578,7 @@ function renderStats() {
   }).join('');
   return markupHeader('Վիճակագրություն') + `<div class="card stats-overview row between"><div>
     <h2>${first.size} / ${data.questions.length} լուծված</h2><p class="muted">Առաջին փորձերն ու միջին ժամանակը՝ ըստ գլխի։</p></div>
-    <button class="plain danger-text" id="reset-stats" ${state.attempts.length?'':'disabled'}>${icon('trash')}Զրոյացնել վիճակագրությունը</button></div>${bookStats}`;
+    <button class="plain danger-text" id="reset-stats" ${state.attempts.length?'':'disabled'}>${icon('trash')}Զրոյացնել վիճակագրությունը</button></div>${progressPanel()}${bookStats}`;
 
 }
 function showProblem() {
@@ -645,6 +746,7 @@ function render(focus = false) {
   const workspace = el('[data-workspace]');
   detachWorkspace = workspace ? attachWorkspace(workspace) : null;
   if (el('#setup')) updateAvailability();
+  if (view === 'stats') connectProgressPanel();
   restartTick();
   updateClock();
   if (focus) {

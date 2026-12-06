@@ -316,6 +316,18 @@ summary {cursor:pointer;font-weight:650;margin-bottom:8px}
 .metrics div {background:#f0f2eb;border-radius:8px;padding:9px}
 .metrics dt {color:var(--muted);font-size:12px}
 .metrics dd {font-size:20px;font-weight:750;margin:0}
+.progress-panel > h2 {margin-bottom:6px}
+.progress-fields {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px;margin-top:16px}
+.progress-field {display:grid;align-content:start;justify-items:start;gap:8px;min-width:0}
+.progress-field label {font-size:14px;font-weight:650}
+.progress-field textarea {
+  width:100%;min-width:0;min-height:68px;resize:vertical;padding:9px 11px;
+  border:1px solid #c6d6cc;border-radius:13px;background:#f5f8f5;color:var(--ink);
+  font:16px/1.4 ui-monospace,monospace;overflow-wrap:anywhere
+}
+.progress-field textarea:focus-visible {outline:3px solid #377e6a;outline-offset:2px}
+.progress-field button {min-height:44px}
+.progress-status:not(:empty) {margin-top:12px;color:var(--accent);font-size:14px}
 .stats-book {margin:20px 0}
 .stats-book > h2 {margin-bottom:10px}
 .stats-grid {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:13px}
@@ -350,7 +362,7 @@ dialog::backdrop {background:#182620bf}
   .catalog-row {grid-template-columns:39px minmax(0,1fr) 16px;gap:10px;padding:12px;min-height:72px}
   .catalog-index {width:38px;height:39px;font-size:16px}
   .catalog-copy strong {font-size:14px}
-  .jump-form,.stats-grid {grid-template-columns:1fr}
+  .jump-form,.stats-grid,.progress-fields {grid-template-columns:1fr}
   .problem-meta .row {gap:5px}
   .problem-meta .plain {padding:6px;font-size:12px}
   .drawing-tools {width:100%}
