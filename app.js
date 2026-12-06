@@ -471,12 +471,17 @@ function progressPanel() {
         <div class="row">
           <button type="button" id="progress-generate" class="plain">Ստեղծել կոդ</button>
           <button type="button" id="progress-copy" class="plain" disabled>Պատճենել</button>
+          <button type="button" id="progress-download" class="plain">Ներբեռնել .txt</button>
         </div>
       </div>
       <form class="progress-field" id="progress-form">
         <label for="progress-input">Կոդեր այլ սարքերից</label>
         <textarea id="progress-input" rows="2" dir="ltr" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="FIZIKA3.…" required></textarea>
-        <button type="submit" id="progress-merge" class="primary">Միացնել առաջընթացը</button>
+        <div class="row">
+          <button type="submit" id="progress-merge" class="primary">Միացնել առաջընթացը</button>
+          <button type="button" id="progress-open-file" class="plain">Միացնել .txt ֆայլից</button>
+        </div>
+        <input type="file" id="progress-file" accept=".txt,text/plain" hidden>
       </form>
     </div>
     <p id="progress-status" class="progress-status" role="status" aria-live="polite"></p>
@@ -496,23 +501,45 @@ function connectProgressPanel() {
   const output = el('#progress-code');
   const generate = el('#progress-generate');
   const copy = el('#progress-copy');
+  const download = el('#progress-download');
   const merge = el('#progress-merge');
+  const openFile = el('#progress-open-file');
+  const fileInput = el('#progress-file');
   const status = el('#progress-status');
 
-  generate.addEventListener('click',async ()=>{
-    generate.disabled = merge.disabled = copy.disabled = true;
+  function setBusy(busy) {
+    generate.disabled = download.disabled = merge.disabled = openFile.disabled = busy;
+    copy.disabled = busy || !output.value;
+  }
+
+  async function exportProgress(asFile) {
+    setBusy(true);
     status.textContent = '';
     try {
-      output.value = await createProgressCode(progressSnapshot(),questions);
-      status.textContent = 'Կոդը պատրաստ է։';
+      const code = await createProgressCode(progressSnapshot(),questions);
+      if (!form.isConnected) return;
+      output.value = code;
+      if (asFile) {
+        const url = URL.createObjectURL(new Blob([code+'\n'],{type:'text/plain;charset=utf-8'}));
+        const link = document.createElement('a');
+        link.href = url;
+        link.download = 'fizika-progress.txt';
+        link.click();
+        setTimeout(()=>URL.revokeObjectURL(url),1000);
+        status.textContent = 'Առաջընթացի ֆայլը պատրաստ է։';
+      } else {
+        status.textContent = 'Կոդը պատրաստ է։';
+      }
     } catch {
       output.value = '';
-      status.textContent = 'Չհաջողվեց ստեղծել կոդը։';
+      status.textContent = 'Չհաջողվեց ստեղծել առաջընթացի կոդը։';
     } finally {
-      generate.disabled = merge.disabled = false;
-      copy.disabled = !output.value;
+      setBusy(false);
     }
-  });
+  }
+
+  generate.addEventListener('click',()=>exportProgress(false));
+  download.addEventListener('click',()=>exportProgress(true));
 
   copy.addEventListener('click',async ()=>{
     try {
@@ -525,13 +552,13 @@ function connectProgressPanel() {
     }
   });
 
-  form.addEventListener('submit',async event=>{
-    event.preventDefault();
-    generate.disabled = merge.disabled = true;
+  async function importProgress(readText, sourceButton = merge) {
+    setBusy(true);
     status.textContent = '';
     try {
-      const codes = input.value.match(/\S+/g);
-      if (!codes) throw new Error('No progress codes');
+      const text = await readText();
+      // The version prefix separates codes, even when a text editor wraps a code.
+      const codes = text.trim().split(/(?=FIZIKA\d+\.)/).map(code=>code.replace(/\s/g,''));
       const imports = [];
       for (const code of new Set(codes)) imports.push(await readProgressCode(code,questions));
       if (!form.isConnected) return;
@@ -543,13 +570,26 @@ function connectProgressPanel() {
       state = combined;
       practiceKey = state.practiceByTopic[state.lastPractice] ? state.lastPractice : null;
       render();
-      el('#progress-merge').focus({preventScroll:true});
+      el('#'+sourceButton.id).focus({preventScroll:true});
       el('#progress-status').textContent = 'Առաջընթացը միացվեց։ Կարող եք ստեղծել նոր կոդ։';
     } catch {
-      status.textContent = 'Կոդը սխալ է կամ չի աջակցվում։ Ստուգեք, որ ամբողջությամբ պատճենել եք այն։';
+      status.textContent = sourceButton === openFile
+        ? 'Ֆայլում ամբողջական առաջընթացի կոդ չկա։ Ընտրեք սկզբնական .txt ֆայլը։'
+        : 'Կոդը սխալ է կամ թերի։ Կարող եք նաև միացնել առաջընթացը .txt ֆայլից։';
     } finally {
-      generate.disabled = merge.disabled = false;
+      setBusy(false);
     }
+  }
+
+  form.addEventListener('submit',event=>{
+    event.preventDefault();
+    importProgress(()=>input.value);
+  });
+  openFile.addEventListener('click',()=>fileInput.click());
+  fileInput.addEventListener('change',()=>{
+    const file = fileInput.files[0];
+    fileInput.value = '';
+    if (file) importProgress(()=>file.text(),openFile);
   });
 }
 
